@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Acoustic Scanner</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; text-align: center; padding: 20px; background: #0f172a; color: #f8fafc; }
+        .container { max-width: 400px; margin: auto; border: 1px solid #334155; padding: 30px; border-radius: 20px; background: #1e293b; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.5); }
+        #scanBtn { width: 100%; padding: 20px; font-size: 1.2rem; cursor: pointer; border-radius: 12px; border: none; background: #22c55e; color: white; font-weight: 800; transition: 0.3s; }
+        #scanBtn:disabled { background: #555; cursor: not-allowed; }
+        #scanBtn:active { transform: scale(0.95); background: #16a34a; }
+        #status { margin-top: 25px; font-weight: 500; color: #94a3b8; }
+        #result { margin-top: 20px; font-size: 1.5rem; font-weight: 800; color: #22c55e; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Material Scanner</h2>
+        <p>Hold device firmly against object</p>
+        <button id="scanBtn">START SCAN</button>
+        <div id="status">Ready</div>
+        <div id="result"></div>
+    </div>
+
+    <script>
+        const scanBtn = document.getElementById('scanBtn');
+        const status = document.getElementById('status');
+        const result = document.getElementById('result');
+        let audioCtx, mediaRecorder, audioChunks = [];
+
+        scanBtn.addEventListener('click', async () => {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            scanBtn.disabled = true;
+            result.innerText = '';
+            status.innerText = "Requesting Microphone...";
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: {
+                        echoCancellation: false,
+                        noiseSuppression: false,
+                        autoGainControl: false,
+                        channelCount: 1,
+                        sampleRate: 44100
+                    } 
+                });
+
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+                mediaRecorder.onstop = async () => {
+                    status.innerText = "Analyzing & Sending...";
+                    const blob = new Blob(audioChunks, { type: 'audio/wav' });
+                    await uploadAudio(blob);
+                };
+
+                mediaRecorder.start();
+                playChirp();
+
+                setTimeout(() => {
+                    mediaRecorder.stop();
+                    stream.getTracks().forEach(t => t.stop());
+                }, 1200);
+
+            } catch (err) {
+                status.innerText = "Mic Error: " + err.message;
+                scanBtn.disabled = false;
+            }
+        });
+
+        function playChirp() {
+            status.innerText = "SCANNING... (ZIP!)";
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(50, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(12000, audioCtx.currentTime + 1);
+            gain.gain.setValueAtTime(1, audioCtx.currentTime + 0.8);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 1);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 1);
+        }
+
+        async function uploadAudio(blob) {
+            const formData = new FormData();
+            formData.append('audio_file', blob, 'scan.wav');
+
+            try {
+                const response = await fetch('http://127.0.0.1:8000/api/scan/', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    status.innerText = "Scan Complete!";
+                    result.innerText = data.message || "SUCCESS!";
+                } else {
+                    status.innerText = "Server Error!";
+                }
+            } catch (err) {
+                status.innerText = "Connect Error: Backend not running!";
+            } finally {
+                scanBtn.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
